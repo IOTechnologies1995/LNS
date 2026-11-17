@@ -174,16 +174,21 @@ fun CameraScreen(
                 }
             }
 
-            // Re-bind camera whenever mode, lens facing, photo format, or video config changes
+            // Re-bind camera whenever mode, lens facing, photo format, video config, or video overlay state changes
+            val videoOverlayActive = uiState.shootMode.isVideoMode &&
+                uiState.filmFilter != com.example.model.FilmFilter.NONE
             LaunchedEffect(
                 uiState.hasCameraPermission,
                 uiState.shootMode,
                 uiState.isBackCamera,
                 uiState.captureFormat,
                 uiState.videoQuality,
-                uiState.videoFps
+                uiState.videoFps,
+                videoOverlayActive
             ) {
-                viewModel.bindCamera(lifecycleOwner, previewView)
+                if (!uiState.isRecording) {
+                    viewModel.bindCamera(lifecycleOwner, previewView)
+                }
             }
 
             var tapPoint by remember { mutableStateOf<Offset?>(null) }

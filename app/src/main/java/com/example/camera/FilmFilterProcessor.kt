@@ -283,4 +283,174 @@ object FilmFilterProcessor {
             canvas.drawRoundRect(perfRect, radius * 0.45f, radius * 0.45f, rimPaint)
         }
     }
+
+    /**
+     * Draws analog film stock look, animated grain, gate masks, or Polaroid instant frame
+     * directly onto CameraX OverlayEffect's hardware-accelerated overlay Canvas so the effect
+     * is baked into recorded MP4 video frames in real time.
+     */
+    fun drawVideoOverlay(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        filter: FilmFilter,
+        frameTick: Long
+    ) {
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        if (filter == FilmFilter.NONE || width <= 0 || height <= 0) return
+
+        val wf = width.toFloat()
+        val hf = height.toFloat()
+        val shortEdge = min(wf, hf)
+
+        when (filter) {
+            FilmFilter.NONE -> Unit
+
+            FilmFilter.FILM_35MM -> {
+                canvas.drawColor(Color.argb(26, 255, 183, 77))
+                drawVignette(canvas, width, height, strength = 0.30f)
+                drawVideoGrain(canvas, wf, hf, seed = frameTick, count = 420, alpha = 34)
+
+                val barH = shortEdge * 0.034f
+                val barPaint = Paint().apply { color = Color.rgb(10, 11, 13) }
+                canvas.drawRect(0f, 0f, wf, barH, barPaint)
+                canvas.drawRect(0f, hf - barH, wf, hf, barPaint)
+
+                val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(218, 255, 149, 26)
+                    typeface = Typeface.MONOSPACE
+                    textSize = (shortEdge * 0.025f).coerceAtLeast(18f)
+                }
+                val text = filter.badgeCode
+                canvas.drawText(
+                    text,
+                    (wf - stampPaint.measureText(text)) / 2f,
+                    hf - barH - shortEdge * 0.024f,
+                    stampPaint
+                )
+            }
+
+            FilmFilter.FILM_16MM -> {
+                canvas.drawColor(Color.argb(30, 29, 82, 85))
+                drawVignette(canvas, width, height, strength = 0.42f)
+                drawVideoGrain(canvas, wf, hf, seed = frameTick, count = 640, alpha = 46)
+
+                val inset = shortEdge * 0.038f
+                val radius = shortEdge * 0.048f
+                drawGateMask(canvas, wf, hf, inset, radius, withSprocket = false)
+
+                val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(150, 240, 244, 248)
+                    typeface = Typeface.MONOSPACE
+                    textSize = (shortEdge * 0.022f).coerceAtLeast(16f)
+                }
+                val text = filter.badgeCode
+                canvas.drawText(
+                    text,
+                    (wf - stampPaint.measureText(text)) / 2f,
+                    hf - inset - shortEdge * 0.022f,
+                    stampPaint
+                )
+            }
+
+            FilmFilter.SUPER_8MM -> {
+                canvas.drawColor(Color.argb(38, 217, 130, 43))
+                canvas.drawColor(Color.argb(16, 255, 208, 128))
+                drawVignette(canvas, width, height, strength = 0.50f)
+                drawVideoGrain(canvas, wf, hf, seed = frameTick, count = 820, alpha = 58)
+
+                val inset = shortEdge * 0.054f
+                val radius = shortEdge * 0.068f
+                drawGateMask(canvas, wf, hf, inset, radius, withSprocket = true)
+
+                val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(175, 255, 193, 102)
+                    typeface = Typeface.MONOSPACE
+                    textSize = (shortEdge * 0.022f).coerceAtLeast(16f)
+                }
+                val text = filter.badgeCode
+                canvas.drawText(
+                    text,
+                    (wf - stampPaint.measureText(text)) / 2f,
+                    hf - inset - shortEdge * 0.022f,
+                    stampPaint
+                )
+            }
+
+            FilmFilter.POLAROID_FRAME -> {
+                canvas.drawColor(Color.argb(24, 246, 231, 203))
+                drawVignette(canvas, width, height, strength = 0.20f)
+
+                val sideBorder = shortEdge * 0.068f
+                val topBorder = shortEdge * 0.068f
+                val bottomBorder = shortEdge * 0.22f
+
+                val framePath = Path().apply {
+                    fillType = Path.FillType.EVEN_ODD
+                    addRect(0f, 0f, wf, hf, Path.Direction.CW)
+                    addRect(
+                        sideBorder,
+                        topBorder,
+                        wf - sideBorder,
+                        hf - bottomBorder,
+                        Path.Direction.CCW
+                    )
+                }
+                val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(243, 239, 230)
+                }
+                canvas.drawPath(framePath, paperPaint)
+
+                val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (shortEdge * 0.004f).coerceAtLeast(2f)
+                    color = Color.argb(60, 40, 36, 30)
+                }
+                canvas.drawRect(
+                    sideBorder,
+                    topBorder,
+                    wf - sideBorder,
+                    hf - bottomBorder,
+                    bevelPaint
+                )
+
+                val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(180, 58, 54, 48)
+                    typeface = Typeface.MONOSPACE
+                    textSize = (shortEdge * 0.028f).coerceAtLeast(20f)
+                    letterSpacing = 0.14f
+                }
+                val label = filter.badgeCode
+                canvas.drawText(
+                    label,
+                    (wf - labelPaint.measureText(label)) / 2f,
+                    hf - bottomBorder + bottomBorder * 0.56f,
+                    labelPaint
+                )
+            }
+        }
+    }
+
+    private fun drawVideoGrain(
+        canvas: Canvas,
+        wf: Float,
+        hf: Float,
+        seed: Long,
+        count: Int,
+        alpha: Int
+    ) {
+        val rnd = Random(seed * 7919L + 17L)
+        val dotSize = (min(wf, hf) * 0.0025f).coerceAtLeast(2f)
+        val lightPaint = Paint().apply {
+            color = Color.argb(alpha, 245, 241, 230)
+        }
+        val darkPaint = Paint().apply {
+            color = Color.argb(alpha, 20, 18, 16)
+        }
+        for (i in 0 until count) {
+            val x = rnd.nextFloat() * wf
+            val y = rnd.nextFloat() * hf
+            canvas.drawRect(x, y, x + dotSize, y + dotSize, if ((i and 1) == 0) lightPaint else darkPaint)
+        }
+    }
 }

@@ -96,6 +96,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 cameraController.frameAnalyzer.focusPeakingEnabled = saved.focusPeakingEnabled
                 cameraController.frameAnalyzer.peakingColor = saved.focusPeakingColor
                 cameraController.frameAnalyzer.peakingSensitivity = saved.peakingSensitivity
+                cameraController.activeVideoFilmFilter = saved.filmFilter
                 if (!saved.focusPeakingEnabled) {
                     _peakingBitmap.value = null
                 }
@@ -142,6 +143,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             captureFormat = state.captureFormat,
             videoQuality = state.videoQuality,
             videoFps = state.videoFps,
+            filmFilter = state.filmFilter,
             onBindError = { err -> showStatusBanner(err) }
         )
         // Re-apply manual or EV settings right after binding settles
@@ -389,6 +391,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setFilmFilter(filter: FilmFilter) {
+        cameraController.activeVideoFilmFilter = filter
         _uiState.update { it.copy(filmFilter = filter) }
         viewModelScope.launch { settingsRepo.setFilmFilter(filter) }
     }
@@ -484,9 +487,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 metadataLogger.readFileSizeBytes(result.uri)
             }
+            val videoFormatLabel = if (snapshot.filmFilter == FilmFilter.NONE) {
+                "MP4"
+            } else {
+                "MP4 • ${snapshot.filmFilter.label}"
+            }
             val entry = buildLogEntry(
                 snapshot = snapshot,
-                formatLabel = "MP4",
+                formatLabel = videoFormatLabel,
                 fileName = result.fileName,
                 uri = result.uri,
                 resolutionLabel = result.resolutionLabel,
@@ -495,7 +503,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 fileSizeBytes = resolvedSize,
                 exifSummary = mapOf(
                     "AudioTrack" to if (snapshot.hasAudioPermission) "AAC Stereo" else "Muted (No Mic Perm)",
-                    "Codec" to "H.264 / MP4"
+                    "Codec" to "H.264 / MP4",
+                    "FilmStock" to snapshot.filmFilter.label
                 )
             )
             appendLogEntry(entry)

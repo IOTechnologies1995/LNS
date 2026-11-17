@@ -15,9 +15,12 @@ import android.hardware.camera2.TotalCaptureResult
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.HandlerThread
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Range
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -25,6 +28,7 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -33,6 +37,8 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.effects.OverlayEffect
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -94,6 +100,11 @@ class CameraController(
 ) {
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val captureExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val effectHandlerThread = HandlerThread("LnsVideoOverlayEffect").apply { start() }
+    private val effectHandler = Handler(effectHandlerThread.looper)
+
+    @Volatile
+    var activeVideoFilmFilter: FilmFilter = FilmFilter.NONE
 
     val frameAnalyzer = FrameAnalyzer(
         onHistogramUpdated = onHistogramUpdated,
@@ -106,6 +117,7 @@ class CameraController(
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var imageAnalysis: ImageAnalysis? = null
+    private var overlayEffect: OverlayEffect? = null
     private var activeRecording: Recording? = null
 
     private var lastTelemetryEmitMs = 0L
@@ -120,8 +132,10 @@ class CameraController(
         captureFormat: CaptureFormat,
         videoQuality: VideoQualityOption,
         videoFps: VideoFpsOption,
+        filmFilter: FilmFilter,
         onBindError: (String) -> Unit
     ) {
+        activeVideoFilmFilter = filmFilter
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
             try {
@@ -186,6 +200,8 @@ class CameraController(
                 imageAnalysis = newAnalysis
 
                 provider.unbindAll()
+                overlayEffect?.close()
+                overlayEffect = null
 
                 if (shootMode.isVideoMode) {
                     val requestedQuality = when (videoQuality) {
@@ -201,7 +217,9 @@ class CameraController(
                         .setQualitySelector(qualitySelector)
                         .build()
 
+                    val targetRotation = previewView.display?.rotation ?: Surface.ROTATION_0
                     val videoBuilder = VideoCapture.Builder(recorder)
+                        .setTargetRotation(targetRotation)
                     if (shootMode == ShootMode.PRO_VIDEO) {
                         val videoInterop = Camera2Interop.Extender(videoBuilder)
                         videoInterop.setCaptureRequestOption(
@@ -213,13 +231,78 @@ class CameraController(
                     videoCapture = newVideoCapture
                     imageCapture = null
 
-                    camera = provider.bindToLifecycle(
-                        lifecycleOwner,
-                        cameraSelector,
-                        newPreview,
-                        newVideoCapture,
-                        newAnalysis
-                    )
+                    if (filmFilter != FilmFilter.NONE) {
+                        val useCaseGroupBuilder = UseCaseGroup.Builder()
+                            .addUseCase(newPreview)
+                            .addUseCase(newVideoCapture)
+                            .addUseCase(newAnalysis)
+
+                        val videoOverlay = OverlayEffect(
+                            CameraEffect.VIDEO_CAPTURE,
+                            5,
+                            effectHandler
+                        ) { err ->
+                            Log.e(TAG, "Video OverlayEffect error", err)
+                        }
+                        var frameTick = 0L
+                        val relRotation = runCatching {
+                            provider.getCameraInfo(cameraSelector).getSensorRotationDegrees(targetRotation)
+                        }.getOrDefault(90)
+                        videoOverlay.setOnDrawListener { frame ->
+                            val filter = activeVideoFilmFilter
+                            val canvas = frame.overlayCanvas
+                            val bufW = canvas.width
+                            val bufH = canvas.height
+                            if (filter == FilmFilter.NONE) {
+                                canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                                return@setOnDrawListener false
+                            }
+                            canvas.save()
+                            val (drawW, drawH) = when (relRotation) {
+                                90 -> {
+                                    canvas.translate(0f, bufH.toFloat())
+                                    canvas.rotate(-90f)
+                                    bufH to bufW
+                                }
+                                180 -> {
+                                    canvas.translate(bufW.toFloat(), bufH.toFloat())
+                                    canvas.rotate(180f)
+                                    bufW to bufH
+                                }
+                                270 -> {
+                                    canvas.translate(bufW.toFloat(), 0f)
+                                    canvas.rotate(90f)
+                                    bufH to bufW
+                                }
+                                else -> bufW to bufH
+                            }
+                            FilmFilterProcessor.drawVideoOverlay(
+                                canvas = canvas,
+                                width = drawW,
+                                height = drawH,
+                                filter = filter,
+                                frameTick = frameTick++
+                            )
+                            canvas.restore()
+                            true
+                        }
+                        overlayEffect = videoOverlay
+                        useCaseGroupBuilder.addEffect(videoOverlay)
+
+                        camera = provider.bindToLifecycle(
+                            lifecycleOwner,
+                            cameraSelector,
+                            useCaseGroupBuilder.build()
+                        )
+                    } else {
+                        camera = provider.bindToLifecycle(
+                            lifecycleOwner,
+                            cameraSelector,
+                            newPreview,
+                            newVideoCapture,
+                            newAnalysis
+                        )
+                    }
                 } else {
                     val tempCamera = provider.bindToLifecycle(
                         lifecycleOwner,
@@ -754,6 +837,9 @@ class CameraController(
         activeRecording?.stop()
         activeRecording = null
         cameraProvider?.unbindAll()
+        overlayEffect?.close()
+        overlayEffect = null
+        effectHandlerThread.quitSafely()
         analysisExecutor.shutdown()
         captureExecutor.shutdown()
     }

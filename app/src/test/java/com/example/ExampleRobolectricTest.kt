@@ -231,4 +231,41 @@ class ExampleRobolectricTest {
         val outPolaroid = FilmFilterProcessor.applyToBitmap(source, FilmFilter.POLAROID_FRAME)
         assertTrue(outPolaroid.width > source.width && outPolaroid.height > source.height)
     }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test
+    fun drawVideoOverlay_rendersAllFilmFiltersAndClearsForNone() {
+        val bitmap = Bitmap.createBitmap(160, 120, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+
+        // Active filters should paint non-transparent pixels (frames, vignettes, stamps)
+        listOf(
+            FilmFilter.FILM_35MM,
+            FilmFilter.FILM_16MM,
+            FilmFilter.SUPER_8MM,
+            FilmFilter.POLAROID_FRAME
+        ).forEachIndexed { idx, filter ->
+            FilmFilterProcessor.drawVideoOverlay(
+                canvas = canvas,
+                width = 160,
+                height = 120,
+                filter = filter,
+                frameTick = idx.toLong()
+            )
+            // Corner pixel (0,0) has cinema bar / gate mask / paper border
+            val cornerAlpha = android.graphics.Color.alpha(bitmap.getPixel(0, 0))
+            assertTrue("Expected opaque frame corner for $filter", cornerAlpha > 200)
+        }
+
+        // Switching back to NONE must clear the overlay canvas to transparent
+        FilmFilterProcessor.drawVideoOverlay(
+            canvas = canvas,
+            width = 160,
+            height = 120,
+            filter = FilmFilter.NONE,
+            frameTick = 10L
+        )
+        val clearedAlpha = android.graphics.Color.alpha(bitmap.getPixel(0, 0))
+        assertEquals(0, clearedAlpha)
+    }
 }
