@@ -1,0 +1,54 @@
+<resources>
+    <string name="app_name">LNS</string>
+    <string name="mode_camcorder">CAMCORDER</string>
+    <string name="mode_camcorder_short">CAM</string>
+    <string name="mode_pro_photo">PRO PHOTO</string>
+    <string name="mode_pro_photo_short">PHOTO</string>
+    <string name="mode_pro_video">PRO VIDEO</string>
+    <string name="mode_pro_video_short">PRO VID</string>
+
+    <string name="control_ev">EV</string>
+    <string name="control_iso">ISO</string>
+    <string name="control_shutter">SS</string>
+    <string name="control_auto">AUTO</string>
+    <string name="control_manual">MAN</string>
+
+    <string name="hud_histogram">HIST</string>
+    <string name="hud_peaking">PEAK</string>
+    <string name="hud_grid">GRID</string>
+    <string name="hud_raw">RAW</string>
+    <string name="hud_log">LOG</string>
+
+    <string name="cd_shutter_button">Capture photo</string>
+    <string name="cd_record_button">Start or stop recording</string>
+    <string name="cd_flip_camera">Switch front or rear camera</string>
+    <string name="cd_open_settings">Open camera settings</string>
+    <string name="cd_open_metadata_log">Open metadata log</string>
+    <string name="cd_close_sheet">Close panel</string>
+    <string name="cd_zoom_slider">Vertical zoom slider</string>
+    <string name="cd_reset_auto">Reset to auto exposure</string>
+
+    <string name="permission_title">Camera Access Required</string>
+    <string name="permission_subtitle">LNS requires camera hardware access for live viewfinder, manual exposure controls, RAW capture, and video recording. Microphone access enables audio tracks in Camcorder and Pro Video.</string>
+    <string name="permission_grant_button">Enable Camera &amp; Mic</string>
+    <string name="permission_settings_hint">Grant camera permission in Android Settings to begin shooting.</string>
+
+    <string name="metadata_log_title">METADATA SESSION LOG</string>
+    <string name="metadata_log_empty">No shots logged yet. Capture a photo or video to record optical, exposure, and histogram telemetry.</string>
+    <string name="metadata_export_json">Export JSON</string>
+    <string name="metadata_clear_log">Clear</string>
+
+    <string name="settings_title">LNS RIG SETTINGS</string>
+    <string name="settings_capture_format">Photo Format</string>
+    <string name="settings_video_quality">Video Resolution</string>
+    <string name="settings_video_fps">Target Frame Rate</string>
+    <string name="settings_grid_type">Framing Grid</string>
+    <string name="settings_peaking_color">Focus Peaking Color</string>
+    <string name="settings_peaking_sensitivity">Peaking Sensitivity</string>
+    <string name="settings_haptics">Tactile Haptic Detents</string>
+    <string name="settings_metadata_logging">Advanced Metadata Logging</string>
+    <string name="settings_control_handedness">Controls Placement</string>
+    <string name="settings_film_filter">Film Stock &amp; Frame</string>
+    <string name="hud_film">FILM</string>
+    <string name="raw_unavailable_notice">Hardware reports JPEG-only capture on this sensor; falling back to high-res JPEG.</string>
+</resources>

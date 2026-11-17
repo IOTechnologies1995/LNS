@@ -1,0 +1,6 @@
+{
+  "name": "LNS",
+  "description": "Pro cinema camera and camcorder with left-handed manual exposure, ISO, shutter speed, RAW capture, live histogram, focus peaking, grid overlays, zoom slider, and metadata logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
