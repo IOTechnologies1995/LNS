@@ -24,6 +24,7 @@ import com.example.model.GridOverlayType
 import com.example.model.HistogramData
 import com.example.model.ManualControlType
 import com.example.model.PeakingSensitivity
+import com.example.model.QrScanResult
 import com.example.model.ShootMode
 import com.example.model.VideoFpsOption
 import com.example.model.VideoQualityOption
@@ -48,6 +49,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _peakingBitmap = MutableStateFlow<Bitmap?>(null)
     val peakingBitmap: StateFlow<Bitmap?> = _peakingBitmap.asStateFlow()
+
+    @Volatile
+    private var dismissedQrRawValue: String? = null
 
     private val cameraController = CameraController(
         context = application,
@@ -86,6 +90,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         },
         onZoomStateUpdated = { zoom ->
             _uiState.update { it.copy(zoomRatio = zoom) }
+        },
+        onQrDetected = { qr ->
+            handleQrDetected(qr)
         }
     )
 
@@ -96,6 +103,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 cameraController.frameAnalyzer.focusPeakingEnabled = saved.focusPeakingEnabled
                 cameraController.frameAnalyzer.peakingColor = saved.focusPeakingColor
                 cameraController.frameAnalyzer.peakingSensitivity = saved.peakingSensitivity
+                cameraController.frameAnalyzer.qrScannerEnabled = saved.qrScannerEnabled
                 cameraController.activeVideoFilmFilter = saved.filmFilter
                 if (!saved.focusPeakingEnabled) {
                     _peakingBitmap.value = null
@@ -114,7 +122,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         hapticsEnabled = saved.hapticsEnabled,
                         metadataLoggingEnabled = saved.metadataLoggingEnabled,
                         controlHandedness = saved.controlHandedness,
-                        filmFilter = saved.filmFilter
+                        filmFilter = saved.filmFilter,
+                        qrScannerEnabled = saved.qrScannerEnabled,
+                        detectedQr = if (saved.qrScannerEnabled) state.detectedQr else null
                     )
                 }
             }
@@ -396,12 +406,56 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsRepo.setFilmFilter(filter) }
     }
 
+    fun setQrScannerEnabled(enabled: Boolean) {
+        cameraController.frameAnalyzer.qrScannerEnabled = enabled
+        if (!enabled) {
+            dismissedQrRawValue = null
+        }
+        _uiState.update {
+            it.copy(
+                qrScannerEnabled = enabled,
+                detectedQr = if (enabled) it.detectedQr else null,
+                isQrDetailExpanded = if (enabled) it.isQrDetailExpanded else false
+            )
+        }
+        viewModelScope.launch { settingsRepo.setQrScannerEnabled(enabled) }
+    }
+
+    private fun handleQrDetected(result: QrScanResult?) {
+        if (result == null) {
+            dismissedQrRawValue = null
+            _uiState.update { state ->
+                if (state.isQrDetailExpanded) state else state.copy(detectedQr = null)
+            }
+            return
+        }
+        if (result.rawValue == dismissedQrRawValue) return
+        val current = _uiState.value
+        if (!current.qrScannerEnabled || current.isRecording) return
+        if (current.isQrDetailExpanded && current.detectedQr?.rawValue == result.rawValue) return
+        _uiState.update { it.copy(detectedQr = result) }
+    }
+
+    fun dismissDetectedQr() {
+        dismissedQrRawValue = _uiState.value.detectedQr?.rawValue
+        _uiState.update { it.copy(detectedQr = null, isQrDetailExpanded = false) }
+    }
+
+    fun setQrDetailExpanded(expanded: Boolean) {
+        _uiState.update { it.copy(isQrDetailExpanded = expanded) }
+    }
+
+    fun notifyStatus(message: String) {
+        showStatusBanner(message)
+    }
+
     fun triggerPrimaryShutter() {
         val state = _uiState.value
         if (state.shootMode.isVideoMode) {
             if (state.isRecording) {
                 cameraController.stopRecording()
             } else {
+                _uiState.update { it.copy(detectedQr = null, isQrDetailExpanded = false) }
                 cameraController.startRecording(
                     withAudio = state.hasAudioPermission,
                     videoQuality = state.videoQuality,

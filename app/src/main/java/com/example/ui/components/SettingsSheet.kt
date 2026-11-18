@@ -67,6 +67,7 @@ fun SettingsSheet(
     onSetMetadataLoggingEnabled: (Boolean) -> Unit,
     onSetControlHandedness: (ControlHandedness) -> Unit = {},
     onSetFilmFilter: (FilmFilter) -> Unit = {},
+    onSetQrScannerEnabled: (Boolean) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -290,7 +291,15 @@ fun SettingsSheet(
                 }
             }
 
-            // Switches
+            SettingSwitchRow(
+                title = stringResource(R.string.settings_qr_scanner),
+                checked = state.qrScannerEnabled,
+                onCheckedChange = {
+                    haptics.click()
+                    onSetQrScannerEnabled(it)
+                },
+                modifier = Modifier.testTag("setting_qr_scanner_switch")
+            )
             SettingSwitchRow(
                 title = stringResource(R.string.settings_haptics),
                 checked = state.hapticsEnabled,
@@ -367,10 +376,11 @@ private fun OptionChip(
 private fun SettingSwitchRow(
     title: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(CarbonElevated)

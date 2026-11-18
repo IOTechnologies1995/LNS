@@ -6,6 +6,13 @@ import androidx.camera.core.ImageProxy
 import com.example.model.FocusPeakingColor
 import com.example.model.HistogramData
 import com.example.model.PeakingSensitivity
+import com.example.model.QrScanResult
+import com.google.mlkit.vision.barcode.BarcodeScanner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -18,7 +25,8 @@ import kotlin.math.max
  */
 class FrameAnalyzer(
     private val onHistogramUpdated: (HistogramData) -> Unit,
-    private val onPeakingBitmapUpdated: (Bitmap?) -> Unit
+    private val onPeakingBitmapUpdated: (Bitmap?) -> Unit,
+    private val onQrDetected: (QrScanResult?) -> Unit = {}
 ) : ImageAnalysis.Analyzer {
 
     @Volatile
@@ -26,6 +34,12 @@ class FrameAnalyzer(
 
     @Volatile
     var focusPeakingEnabled: Boolean = false
+
+    @Volatile
+    var qrScannerEnabled: Boolean = true
+
+    @Volatile
+    var isRecording: Boolean = false
 
     @Volatile
     var peakingColor: FocusPeakingColor = FocusPeakingColor.AMBER
@@ -45,24 +59,39 @@ class FrameAnalyzer(
     private var useBufferA = true
 
     private var lastHistogramEmitMs = 0L
+    private var lastQrScanMs = 0L
+    private var lastQrHitMs = 0L
+    private var hasActiveQrEmission = false
+    private val qrScanInFlight = AtomicBoolean(false)
+    private var qrNv21Buffer = ByteArray(0)
+
+    private val qrScanner: BarcodeScanner? by lazy {
+        runCatching {
+            val options = BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+            BarcodeScanning.getClient(options)
+        }.getOrNull()
+    }
 
     override fun analyze(image: ImageProxy) {
         try {
             val needHist = histogramEnabled
             val needPeak = focusPeakingEnabled
-            if (!needHist && !needPeak) {
+            val needQr = qrScannerEnabled && !isRecording
+            if (!needHist && !needPeak && !needQr) {
                 return
             }
 
             val planes = image.planes
-            if (planes.size < 3) return
+            if (planes.isEmpty()) return
 
             val width = image.width
             val height = image.height
             if (width <= 8 || height <= 8) return
 
-            if (needHist) {
-                val now = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            if (needHist && planes.size >= 3) {
                 if (now - lastHistogramEmitMs >= 50L) { // ~20Hz crisp HUD update
                     lastHistogramEmitMs = now
                     computeHistogram(image, width, height)
@@ -72,8 +101,84 @@ class FrameAnalyzer(
             if (needPeak) {
                 computeFocusPeaking(image, width, height)
             }
+
+            if (needQr && now - lastQrScanMs >= 260L) {
+                lastQrScanMs = now
+                scanQrCodeAsync(image, width, height, now)
+            } else if (!needQr && hasActiveQrEmission) {
+                hasActiveQrEmission = false
+                onQrDetected(null)
+            }
         } finally {
             image.close()
+        }
+    }
+
+    private fun scanQrCodeAsync(image: ImageProxy, width: Int, height: Int, nowMs: Long) {
+        val scanner = qrScanner ?: return
+        if (!qrScanInFlight.compareAndSet(false, true)) return
+
+        try {
+            val yPlane = image.planes[0]
+            val yBuffer = yPlane.buffer
+            val rowStride = yPlane.rowStride
+            val pixelStride = yPlane.pixelStride
+            val ySize = width * height
+            val totalNv21Size = ySize + (ySize / 2)
+
+            if (qrNv21Buffer.size != totalNv21Size) {
+                qrNv21Buffer = ByteArray(totalNv21Size)
+                qrNv21Buffer.fill(0x80.toByte(), fromIndex = ySize, toIndex = totalNv21Size)
+            }
+
+            if (pixelStride == 1 && rowStride == width && yBuffer.remaining() >= ySize) {
+                yBuffer.duplicate().apply { rewind() }.get(qrNv21Buffer, 0, ySize)
+            } else {
+                val dup = yBuffer.duplicate()
+                val limit = dup.limit()
+                var dstIdx = 0
+                for (row in 0 until height) {
+                    val rowStart = row * rowStride
+                    if (pixelStride == 1 && rowStart + width <= limit) {
+                        dup.position(rowStart)
+                        dup.get(qrNv21Buffer, dstIdx, width)
+                        dstIdx += width
+                    } else {
+                        for (col in 0 until width) {
+                            val srcIdx = rowStart + col * pixelStride
+                            qrNv21Buffer[dstIdx++] = if (srcIdx < limit) dup.get(srcIdx) else 0
+                        }
+                    }
+                }
+            }
+
+            val inputImage = InputImage.fromByteArray(
+                qrNv21Buffer,
+                width,
+                height,
+                image.imageInfo.rotationDegrees,
+                InputImage.IMAGE_FORMAT_NV21
+            )
+
+            scanner.process(inputImage)
+                .addOnSuccessListener { barcodes ->
+                    val hit = barcodes.firstNotNullOfOrNull {
+                        QrCodeParser.fromMlKitBarcode(it, System.currentTimeMillis())
+                    }
+                    if (hit != null) {
+                        lastQrHitMs = System.currentTimeMillis()
+                        hasActiveQrEmission = true
+                        onQrDetected(hit)
+                    } else if (hasActiveQrEmission && (nowMs - lastQrHitMs) > 2200L) {
+                        hasActiveQrEmission = false
+                        onQrDetected(null)
+                    }
+                }
+                .addOnCompleteListener {
+                    qrScanInFlight.set(false)
+                }
+        } catch (_: Exception) {
+            qrScanInFlight.set(false)
         }
     }
 
@@ -267,5 +372,9 @@ class FrameAnalyzer(
 
     fun clearPeaking() {
         onPeakingBitmapUpdated(null)
+    }
+
+    fun release() {
+        runCatching { qrScanner?.close() }
     }
 }

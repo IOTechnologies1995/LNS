@@ -34,7 +34,8 @@ data class PersistedSettings(
     val hapticsEnabled: Boolean = true,
     val metadataLoggingEnabled: Boolean = true,
     val controlHandedness: ControlHandedness = ControlHandedness.LEFT,
-    val filmFilter: FilmFilter = FilmFilter.NONE
+    val filmFilter: FilmFilter = FilmFilter.NONE,
+    val qrScannerEnabled: Boolean = true
 )
 
 class SettingsRepository(private val context: Context) {
@@ -53,6 +54,7 @@ class SettingsRepository(private val context: Context) {
         val METADATA_LOGGING_ENABLED = booleanPreferencesKey("metadata_logging_enabled")
         val CONTROL_HANDEDNESS = stringPreferencesKey("control_handedness")
         val FILM_FILTER = stringPreferencesKey("film_filter")
+        val QR_SCANNER_ENABLED = booleanPreferencesKey("qr_scanner_enabled")
     }
 
     val settingsFlow: Flow<PersistedSettings> = context.lnsDataStore.data.map { prefs ->
@@ -78,7 +80,8 @@ class SettingsRepository(private val context: Context) {
             controlHandedness = prefs[Keys.CONTROL_HANDEDNESS]?.let { enumOrDefault(it, ControlHandedness.LEFT) }
                 ?: ControlHandedness.LEFT,
             filmFilter = prefs[Keys.FILM_FILTER]?.let { enumOrDefault(it, FilmFilter.NONE) }
-                ?: FilmFilter.NONE
+                ?: FilmFilter.NONE,
+            qrScannerEnabled = prefs[Keys.QR_SCANNER_ENABLED] ?: true
         )
     }
 
@@ -132,6 +135,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setFilmFilter(filter: FilmFilter) {
         context.lnsDataStore.edit { it[Keys.FILM_FILTER] = filter.name }
+    }
+
+    suspend fun setQrScannerEnabled(enabled: Boolean) {
+        context.lnsDataStore.edit { it[Keys.QR_SCANNER_ENABLED] = enabled }
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String, default: T): T {

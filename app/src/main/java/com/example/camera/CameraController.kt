@@ -58,6 +58,7 @@ import com.example.model.CaptureFormat
 import com.example.model.FilmFilter
 import com.example.model.HistogramData
 import com.example.model.LiveTelemetry
+import com.example.model.QrScanResult
 import com.example.model.ShootMode
 import com.example.model.VideoFpsOption
 import com.example.model.VideoQualityOption
@@ -96,7 +97,8 @@ class CameraController(
     private val onTelemetryUpdated: (LiveTelemetry) -> Unit,
     private val onHistogramUpdated: (HistogramData) -> Unit,
     private val onPeakingBitmapUpdated: (Bitmap?) -> Unit,
-    private val onZoomStateUpdated: (Float) -> Unit
+    private val onZoomStateUpdated: (Float) -> Unit,
+    private val onQrDetected: (QrScanResult?) -> Unit = {}
 ) {
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val captureExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -108,7 +110,8 @@ class CameraController(
 
     val frameAnalyzer = FrameAnalyzer(
         onHistogramUpdated = onHistogramUpdated,
-        onPeakingBitmapUpdated = onPeakingBitmapUpdated
+        onPeakingBitmapUpdated = onPeakingBitmapUpdated,
+        onQrDetected = onQrDetected
     )
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -742,6 +745,7 @@ class CameraController(
         activeRecording = configured.start(ContextCompat.getMainExecutor(context)) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
+                    frameAnalyzer.isRecording = true
                     onRecordingStarted()
                 }
                 is VideoRecordEvent.Status -> {
@@ -753,6 +757,7 @@ class CameraController(
                     onStatusUpdate(durationMs, amp)
                 }
                 is VideoRecordEvent.Finalize -> {
+                    frameAnalyzer.isRecording = false
                     activeRecording = null
                     val stats = event.recordingStats
                     val durationMs = stats.recordedDurationNanos / 1_000_000L
@@ -787,6 +792,7 @@ class CameraController(
     }
 
     fun stopRecording() {
+        frameAnalyzer.isRecording = false
         activeRecording?.stop()
         activeRecording = null
     }
@@ -834,6 +840,8 @@ class CameraController(
     }
 
     fun release() {
+        frameAnalyzer.isRecording = false
+        frameAnalyzer.release()
         activeRecording?.stop()
         activeRecording = null
         cameraProvider?.unbindAll()

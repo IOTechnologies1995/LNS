@@ -8,15 +8,19 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.camera.FilmFilterProcessor
+import com.example.camera.QrCodeParser
 import com.example.model.CameraUiState
 import com.example.model.CaptureLogEntry
 import com.example.model.ControlHandedness
 import com.example.model.FilmFilter
 import com.example.model.ManualControlType
+import com.example.model.QrPayloadType
+import com.example.model.QrScanResult
 import com.example.model.ShootMode
 import com.example.ui.components.FilmFilterOverlay
 import com.example.ui.components.LeftHandControlDeck
 import com.example.ui.components.LiveHistogramCard
+import com.example.ui.components.QrDetectionPill
 import com.example.ui.components.TelemetryHud
 import com.example.ui.components.rememberLnsHaptics
 import com.example.ui.theme.LnsTheme
@@ -267,5 +271,61 @@ class ExampleRobolectricTest {
         )
         val clearedAlpha = android.graphics.Color.alpha(bitmap.getPixel(0, 0))
         assertEquals(0, clearedAlpha)
+    }
+
+    @Test
+    fun qrCodeParser_classifiesPayloadsAndBlocksUnsafeSchemes() {
+        val urlQr = QrCodeParser.parseRawPayload("https://www.example.com/studio/")
+        assertEquals(QrPayloadType.URL, urlQr?.type)
+        assertEquals("example.com/studio", urlQr?.displayText)
+        assertEquals("https://www.example.com/studio/", urlQr?.actionUri)
+
+        val wifiQr = QrCodeParser.parseRawPayload("WIFI:T:WPA;S:LNS_Studio_5G;P:Shutter24;;")
+        assertEquals(QrPayloadType.WIFI, wifiQr?.type)
+        assertEquals("LNS_Studio_5G", wifiQr?.wifiSsid)
+        assertEquals("Shutter24", wifiQr?.wifiPassword)
+
+        val textQr = QrCodeParser.parseRawPayload("Camera Rig B - 24fps")
+        assertEquals(QrPayloadType.TEXT, textQr?.type)
+        assertEquals(null, textQr?.actionUri)
+
+        // Unsafe URI schemes must never become clickable actionUri
+        assertEquals(null, QrCodeParser.sanitizeActionUri("javascript:alert(1)"))
+        assertEquals(null, QrCodeParser.sanitizeActionUri("file:///etc/passwd"))
+        assertEquals(null, QrCodeParser.sanitizeActionUri("intent://scan/#Intent;end"))
+    }
+
+    @Test
+    fun qrDetectionPill_triggersOpenAndDismissCleanly() {
+        var openedUri: String? = null
+        var dismissed = false
+        val sampleQr = QrScanResult(
+            rawValue = "https://example.com/rig",
+            displayText = "example.com/rig",
+            type = QrPayloadType.URL,
+            actionUri = "https://example.com/rig"
+        )
+
+        composeTestRule.setContent {
+            LnsTheme {
+                val haptics = rememberLnsHaptics(enabled = true)
+                QrDetectionPill(
+                    qrResult = sampleQr,
+                    haptics = haptics,
+                    onOpenUri = { openedUri = it },
+                    onCopyText = {},
+                    onExpandDetail = {},
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("qr_detection_pill").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("qr_action_button").performClick()
+        assertEquals("https://example.com/rig", openedUri)
+
+        composeTestRule.onNodeWithTag("qr_dismiss_button").performClick()
+        assertTrue(dismissed)
     }
 }

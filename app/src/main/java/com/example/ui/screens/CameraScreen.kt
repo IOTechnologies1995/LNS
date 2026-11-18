@@ -53,9 +53,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -73,6 +75,8 @@ import com.example.ui.components.GridOverlayCanvas
 import com.example.ui.components.LeftHandControlDeck
 import com.example.ui.components.LiveHistogramCard
 import com.example.ui.components.MetadataLogSheet
+import com.example.ui.components.QrDetailDialog
+import com.example.ui.components.QrDetectionPill
 import com.example.ui.components.SettingsSheet
 import com.example.ui.components.TapFocusReticle
 import com.example.ui.components.TelemetryHud
@@ -278,7 +282,31 @@ fun CameraScreen(
                     )
                 }
 
-                // METADATA LOG TRIGGER + STATUS BANNER (OPPOSITE BOTTOM CORNER)
+                // METADATA LOG TRIGGER + STATUS BANNER + NON-INTRUSIVE QR PILL (OPPOSITE BOTTOM CORNER)
+                val clipboardManager = LocalClipboardManager.current
+                val qrCopiedMsg = stringResource(R.string.qr_copied_banner)
+                val qrOpenErrMsg = stringResource(R.string.qr_open_error_banner)
+                LaunchedEffect(uiState.detectedQr?.rawValue) {
+                    if (uiState.detectedQr != null) {
+                        haptics.tick()
+                    }
+                }
+                val openQrUri: (String) -> Unit = { uriString ->
+                    val launched = runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }.isSuccess
+                    if (!launched) {
+                        viewModel.notifyStatus(qrOpenErrMsg)
+                    }
+                }
+                val copyQrText: (String) -> Unit = { value ->
+                    clipboardManager.setText(AnnotatedString(value))
+                    viewModel.notifyStatus(qrCopiedMsg)
+                }
+
                 Column(
                     modifier = Modifier.align(
                         if (isRightHand) Alignment.BottomStart else Alignment.BottomEnd
@@ -286,6 +314,15 @@ fun CameraScreen(
                     horizontalAlignment = if (isRightHand) Alignment.Start else Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    QrDetectionPill(
+                        qrResult = uiState.detectedQr,
+                        haptics = haptics,
+                        onOpenUri = openQrUri,
+                        onCopyText = copyQrText,
+                        onExpandDetail = { viewModel.setQrDetailExpanded(true) },
+                        onDismiss = viewModel::dismissDetectedQr
+                    )
+
                     AnimatedVisibility(
                         visible = uiState.statusBanner != null,
                         enter = fadeIn(),
@@ -364,7 +401,35 @@ fun CameraScreen(
                 onSetMetadataLoggingEnabled = viewModel::setMetadataLoggingEnabled,
                 onSetControlHandedness = viewModel::setControlHandedness,
                 onSetFilmFilter = viewModel::setFilmFilter,
+                onSetQrScannerEnabled = viewModel::setQrScannerEnabled,
                 onDismiss = { viewModel.setSettingsSheetOpen(false) }
+            )
+        }
+
+        val activeQr = uiState.detectedQr
+        if (uiState.isQrDetailExpanded && activeQr != null) {
+            val clipboardManager = LocalClipboardManager.current
+            val qrCopiedMsg = stringResource(R.string.qr_copied_banner)
+            val qrOpenErrMsg = stringResource(R.string.qr_open_error_banner)
+            QrDetailDialog(
+                qrResult = activeQr,
+                haptics = haptics,
+                onOpenUri = { uriString ->
+                    val launched = runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }.isSuccess
+                    if (!launched) {
+                        viewModel.notifyStatus(qrOpenErrMsg)
+                    }
+                },
+                onCopyText = { value ->
+                    clipboardManager.setText(AnnotatedString(value))
+                    viewModel.notifyStatus(qrCopiedMsg)
+                },
+                onDismiss = { viewModel.setQrDetailExpanded(false) }
             )
         }
     }

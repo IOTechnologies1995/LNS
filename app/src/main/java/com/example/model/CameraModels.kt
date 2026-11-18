@@ -76,6 +76,27 @@ enum class FilmFilter(val label: String, val shortLabel: String, val badgeCode: 
     POLAROID_FRAME("Polaroid Frame", "POLA", "LNS • INSTANT")
 }
 
+enum class QrPayloadType(val badgeLabel: String) {
+    URL("URL"),
+    WIFI("WI-FI"),
+    EMAIL("EMAIL"),
+    PHONE("PHONE"),
+    SMS("SMS"),
+    GEO("LOC"),
+    TEXT("QR")
+}
+
+@Immutable
+data class QrScanResult(
+    val rawValue: String,
+    val displayText: String,
+    val type: QrPayloadType,
+    val actionUri: String? = null,
+    val wifiSsid: String? = null,
+    val wifiPassword: String? = null,
+    val detectedAtMs: Long = System.currentTimeMillis()
+)
+
 @Immutable
 data class CameraHardwareCapabilities(
     val cameraId: String = "0",
@@ -370,5 +391,8 @@ data class CameraUiState(
     val isSettingsSheetOpen: Boolean = false,
     val controlHandedness: ControlHandedness = ControlHandedness.LEFT,
     val filmFilter: FilmFilter = FilmFilter.NONE,
-    val isFilmPickerOpen: Boolean = false
+    val isFilmPickerOpen: Boolean = false,
+    val qrScannerEnabled: Boolean = true,
+    val detectedQr: QrScanResult? = null,
+    val isQrDetailExpanded: Boolean = false
 )

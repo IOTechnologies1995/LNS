@@ -49,6 +49,13 @@
     <string name="settings_metadata_logging">Advanced Metadata Logging</string>
     <string name="settings_control_handedness">Controls Placement</string>
     <string name="settings_film_filter">Film Stock &amp; Frame</string>
+    <string name="settings_qr_scanner">Auto QR Code Scanner</string>
     <string name="hud_film">FILM</string>
+    <string name="qr_open_action">Open</string>
+    <string name="qr_copy_action">Copy</string>
+    <string name="qr_copied_banner">QR content copied to clipboard</string>
+    <string name="qr_open_error_banner">No app available to open this QR link</string>
+    <string name="qr_detail_title">SCANNED QR PAYLOAD</string>
+    <string name="cd_dismiss_qr">Dismiss detected QR code</string>
     <string name="raw_unavailable_notice">Hardware reports JPEG-only capture on this sensor; falling back to high-res JPEG.</string>
 </resources>
