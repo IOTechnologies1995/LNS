@@ -127,6 +127,53 @@ class CameraController(
     private var currentCapabilities = CameraHardwareCapabilities()
     private var currentVideoFileName: String = ""
 
+    @Volatile
+    private var currentDisplayRotation: Int = Surface.ROTATION_0
+
+    @Volatile
+    private var currentCaptureRotation: Int = Surface.ROTATION_0
+
+    @Volatile
+    private var activeVideoOverlayRelRotation: Int = 90
+
+    private var hasInitializedRotation: Boolean = false
+
+    fun updateDisplayRotation(rotation: Int) {
+        val changed = !hasInitializedRotation ||
+            currentDisplayRotation != rotation ||
+            currentCaptureRotation != rotation
+        hasInitializedRotation = true
+        currentDisplayRotation = rotation
+        currentCaptureRotation = rotation
+        if (!changed) return
+
+        preview?.targetRotation = rotation
+        imageAnalysis?.targetRotation = rotation
+        imageCapture?.targetRotation = rotation
+        if (activeRecording == null) {
+            videoCapture?.targetRotation = rotation
+            refreshVideoOverlayRotation(rotation)
+        }
+    }
+
+    fun updateDeviceCaptureRotation(rotation: Int) {
+        if (hasInitializedRotation && currentCaptureRotation == rotation) return
+        hasInitializedRotation = true
+        currentCaptureRotation = rotation
+        imageCapture?.targetRotation = rotation
+        if (activeRecording == null) {
+            videoCapture?.targetRotation = rotation
+            refreshVideoOverlayRotation(rotation)
+        }
+    }
+
+    private fun refreshVideoOverlayRotation(targetRotation: Int) {
+        val info = camera?.cameraInfo ?: return
+        activeVideoOverlayRelRotation = runCatching {
+            info.getSensorRotationDegrees(targetRotation)
+        }.getOrDefault(activeVideoOverlayRelRotation)
+    }
+
     fun bindCamera(
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
@@ -151,8 +198,18 @@ class CameraController(
                     CameraSelector.DEFAULT_FRONT_CAMERA
                 }
 
+                val resolvedDisplayRotation = CameraRotationUtils.resolveDisplayRotation(context, previewView)
+                if (!hasInitializedRotation || currentDisplayRotation != resolvedDisplayRotation) {
+                    currentDisplayRotation = resolvedDisplayRotation
+                    currentCaptureRotation = resolvedDisplayRotation
+                    hasInitializedRotation = true
+                }
+                val displayRotation = currentDisplayRotation
+                val captureRotation = currentCaptureRotation
+
                 // Resolve CameraInfo first if possible to detect RAW & Video capabilities
                 val previewBuilder = Preview.Builder()
+                    .setTargetRotation(displayRotation)
                 val previewInterop = Camera2Interop.Extender(previewBuilder)
                 previewInterop.setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
                     override fun onCaptureCompleted(
@@ -195,6 +252,7 @@ class CameraController(
                 preview = newPreview
 
                 val newAnalysis = ImageAnalysis.Builder()
+                    .setTargetRotation(displayRotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                     .build().also {
@@ -220,9 +278,8 @@ class CameraController(
                         .setQualitySelector(qualitySelector)
                         .build()
 
-                    val targetRotation = previewView.display?.rotation ?: Surface.ROTATION_0
                     val videoBuilder = VideoCapture.Builder(recorder)
-                        .setTargetRotation(targetRotation)
+                        .setTargetRotation(captureRotation)
                     if (shootMode == ShootMode.PRO_VIDEO) {
                         val videoInterop = Camera2Interop.Extender(videoBuilder)
                         videoInterop.setCaptureRequestOption(
@@ -248,8 +305,8 @@ class CameraController(
                             Log.e(TAG, "Video OverlayEffect error", err)
                         }
                         var frameTick = 0L
-                        val relRotation = runCatching {
-                            provider.getCameraInfo(cameraSelector).getSensorRotationDegrees(targetRotation)
+                        activeVideoOverlayRelRotation = runCatching {
+                            provider.getCameraInfo(cameraSelector).getSensorRotationDegrees(captureRotation)
                         }.getOrDefault(90)
                         videoOverlay.setOnDrawListener { frame ->
                             val filter = activeVideoFilmFilter
@@ -260,6 +317,7 @@ class CameraController(
                                 canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
                                 return@setOnDrawListener false
                             }
+                            val relRotation = activeVideoOverlayRelRotation
                             canvas.save()
                             val (drawW, drawH) = when (relRotation) {
                                 90 -> {
@@ -327,6 +385,7 @@ class CameraController(
                     }
 
                     val imageCaptureBuilder = ImageCapture.Builder()
+                        .setTargetRotation(captureRotation)
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                         .setOutputFormat(resolvedOutputFormat)
 
@@ -345,6 +404,7 @@ class CameraController(
                 }
 
                 camera?.let { boundCam ->
+                    refreshVideoOverlayRotation(currentCaptureRotation)
                     val caps = inspectCapabilities(boundCam.cameraInfo, isBackCamera)
                     currentCapabilities = caps
                     onCapabilitiesUpdated(caps)
@@ -500,6 +560,7 @@ class CameraController(
             onComplete(PhotoCaptureResult(null, "", "JPEG", "", "ImageCapture not ready"))
             return
         }
+        capture.targetRotation = currentCaptureRotation
 
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         val effectiveFormat = capture.outputFormat
@@ -667,6 +728,10 @@ class CameraController(
                 ).forEach { tag ->
                     srcExif.getAttribute(tag)?.let { dstExif.setAttribute(tag, it) }
                 }
+                dstExif.setAttribute(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL.toString()
+                )
                 dstExif.saveAttributes()
             }
 
@@ -712,6 +777,9 @@ class CameraController(
     ) {
         val vc = videoCapture ?: return
         if (activeRecording != null) return
+        val lockedCaptureRotation = currentCaptureRotation
+        vc.targetRotation = lockedCaptureRotation
+        refreshVideoOverlayRotation(lockedCaptureRotation)
 
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "LNS_VID_${timestamp}.mp4"
@@ -759,6 +827,8 @@ class CameraController(
                 is VideoRecordEvent.Finalize -> {
                     frameAnalyzer.isRecording = false
                     activeRecording = null
+                    videoCapture?.targetRotation = currentCaptureRotation
+                    refreshVideoOverlayRotation(currentCaptureRotation)
                     val stats = event.recordingStats
                     val durationMs = stats.recordedDurationNanos / 1_000_000L
                     val sizeBytes = stats.numBytesRecorded
@@ -795,6 +865,8 @@ class CameraController(
         frameAnalyzer.isRecording = false
         activeRecording?.stop()
         activeRecording = null
+        videoCapture?.targetRotation = currentCaptureRotation
+        refreshVideoOverlayRotation(currentCaptureRotation)
     }
 
     private fun buildImageOutputOptions(

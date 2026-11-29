@@ -2,11 +2,14 @@ package com.example
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.example.camera.CameraRotationUtils
 import com.example.camera.FilmFilterProcessor
 import com.example.camera.QrCodeParser
 import com.example.model.CameraUiState
@@ -327,5 +330,46 @@ class ExampleRobolectricTest {
 
         composeTestRule.onNodeWithTag("qr_dismiss_button").performClick()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun cameraRotationUtils_mapsAllQuadrantsAndPreservesHysteresis() {
+        // Upright portrait
+        assertEquals(
+            Surface.ROTATION_0,
+            CameraRotationUtils.orientationDegreesToSurfaceRotation(0, Surface.ROTATION_0)
+        )
+        // Landscape (top of phone pointing left -> 270 deg -> Surface.ROTATION_90)
+        assertEquals(
+            Surface.ROTATION_90,
+            CameraRotationUtils.orientationDegreesToSurfaceRotation(270, Surface.ROTATION_0)
+        )
+        // Reverse landscape (top of phone pointing right -> 90 deg -> Surface.ROTATION_270)
+        assertEquals(
+            Surface.ROTATION_270,
+            CameraRotationUtils.orientationDegreesToSurfaceRotation(90, Surface.ROTATION_0)
+        )
+        // Reverse portrait (upside down -> 180 deg -> Surface.ROTATION_180)
+        assertEquals(
+            Surface.ROTATION_180,
+            CameraRotationUtils.orientationDegreesToSurfaceRotation(180, Surface.ROTATION_0)
+        )
+        // Hysteresis keeps current rotation near the 45-degree diagonal boundary
+        assertEquals(
+            Surface.ROTATION_0,
+            CameraRotationUtils.orientationDegreesToSurfaceRotation(50, Surface.ROTATION_0)
+        )
+        assertEquals(
+            Surface.ROTATION_270,
+            CameraRotationUtils.orientationDegreesToSurfaceRotation(60, Surface.ROTATION_0)
+        )
+        // Flat device (ORIENTATION_UNKNOWN) retains previous rotation
+        assertEquals(
+            Surface.ROTATION_90,
+            CameraRotationUtils.orientationDegreesToSurfaceRotation(
+                OrientationEventListener.ORIENTATION_UNKNOWN,
+                Surface.ROTATION_90
+            )
+        )
     }
 }

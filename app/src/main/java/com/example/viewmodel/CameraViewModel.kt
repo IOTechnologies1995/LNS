@@ -170,6 +170,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun onDisplayRotationChanged(surfaceRotation: Int) {
+        cameraController.updateDisplayRotation(surfaceRotation)
+    }
+
+    fun onDeviceOrientationChanged(surfaceRotation: Int) {
+        cameraController.updateDeviceCaptureRotation(surfaceRotation)
+    }
+
     fun selectShootMode(mode: ShootMode) {
         if (_uiState.value.isRecording) return
         val resetManual = mode == ShootMode.CAMCORDER

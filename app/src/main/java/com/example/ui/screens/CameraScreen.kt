@@ -1,10 +1,17 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.OrientationEventListener
+import android.view.Surface
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
@@ -54,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -68,6 +76,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.camera.CameraRotationUtils
 import com.example.model.ControlHandedness
 import com.example.ui.components.FilmFilterOverlay
 import com.example.ui.components.FocusPeakingOverlay
@@ -175,6 +184,90 @@ fun CameraScreen(
                     implementationMode = PreviewView.ImplementationMode.PERFORMANCE
                     scaleType = PreviewView.ScaleType.FILL_CENTER
                     keepScreenOn = true
+                }
+            }
+
+            val configuration = LocalConfiguration.current
+
+            // Keep CameraX Preview, ImageAnalysis, ImageCapture, VideoCapture, and OverlayEffect
+            // synchronized across display rotations (including 180° flips) and physical orientation changes.
+            LaunchedEffect(configuration.orientation, configuration.screenWidthDp, configuration.screenHeightDp) {
+                viewModel.onDisplayRotationChanged(
+                    CameraRotationUtils.resolveDisplayRotation(context, previewView)
+                )
+            }
+
+            DisposableEffect(context, lifecycleOwner, previewView) {
+                val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+                val mainHandler = Handler(Looper.getMainLooper())
+                var lastReportedDisplayRotation = CameraRotationUtils.resolveDisplayRotation(context, previewView)
+                var lastSensorRotation = lastReportedDisplayRotation
+                viewModel.onDisplayRotationChanged(lastReportedDisplayRotation)
+
+                val syncDisplayRotation: () -> Unit = {
+                    val rot = CameraRotationUtils.resolveDisplayRotation(context, previewView)
+                    if (rot != lastReportedDisplayRotation) {
+                        lastReportedDisplayRotation = rot
+                        lastSensorRotation = rot
+                        viewModel.onDisplayRotationChanged(rot)
+                    }
+                }
+
+                val displayListener = object : DisplayManager.DisplayListener {
+                    override fun onDisplayAdded(displayId: Int) = Unit
+                    override fun onDisplayRemoved(displayId: Int) = Unit
+                    override fun onDisplayChanged(displayId: Int) {
+                        val currentDisplayId = previewView.display?.displayId
+                        if (currentDisplayId == null || currentDisplayId == displayId) {
+                            syncDisplayRotation()
+                        }
+                    }
+                }
+                displayManager?.registerDisplayListener(displayListener, mainHandler)
+
+                val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    syncDisplayRotation()
+                }
+                previewView.addOnLayoutChangeListener(layoutListener)
+
+                val orientationListener = object : OrientationEventListener(context) {
+                    override fun onOrientationChanged(orientation: Int) {
+                        if (orientation == ORIENTATION_UNKNOWN) return
+                        val nextRotation = CameraRotationUtils.orientationDegreesToSurfaceRotation(
+                            orientationDegrees = orientation,
+                            previousRotation = lastSensorRotation
+                        )
+                        if (nextRotation != lastSensorRotation) {
+                            lastSensorRotation = nextRotation
+                            viewModel.onDeviceOrientationChanged(nextRotation)
+                        }
+                    }
+                }
+                if (orientationListener.canDetectOrientation()) {
+                    orientationListener.enable()
+                }
+
+                val lifecycleObserver = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_RESUME -> {
+                            syncDisplayRotation()
+                            if (orientationListener.canDetectOrientation()) {
+                                orientationListener.enable()
+                            }
+                        }
+                        Lifecycle.Event.ON_PAUSE -> {
+                            orientationListener.disable()
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                    orientationListener.disable()
+                    previewView.removeOnLayoutChangeListener(layoutListener)
+                    displayManager?.unregisterDisplayListener(displayListener)
                 }
             }
 
